@@ -147,8 +147,12 @@ describe('learning', () => {
   });
 
   test('formats a request like the GitHub issue form', () => {
-    expect(issueBody(' Add coupons ', 'BRICKS10 takes 10% off')).toContain(
-      '### How will we know it works?\n\nBRICKS10 takes 10% off'
+    const body = issueBody(' Export the report as CSV ', 'Download has one row per record');
+    expect(body).toContain('### What should the feature do?\n\nExport the report as CSV');
+    expect(body).toContain('### How will we know it works?\n\nDownload has one row per record');
+    expect(body).not.toContain('Notes for the implementer');
+    expect(issueBody('a', 'b', 'Only touch reports/')).toContain(
+      '### Notes for the implementer\n\nOnly touch reports/'
     );
   });
 });

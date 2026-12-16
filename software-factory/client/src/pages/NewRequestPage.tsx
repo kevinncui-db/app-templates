@@ -16,28 +16,25 @@ interface Created {
   issue_url: string;
 }
 
+const EMPTY_FORM = { title: '', feature: '', acceptance: '', notes: '' };
+
 export function NewRequestPage() {
-  const [title, setTitle] = useState('');
-  const [goal, setGoal] = useState('');
-  const [acceptance, setAcceptance] = useState('');
+  const [form, setForm] = useState(EMPTY_FORM);
   const [submitting, setSubmitting] = useState(false);
   const [created, setCreated] = useState<Created | null>(null);
   const [error, setError] = useState<string | null>(null);
+
+  const update =
+    (field: keyof typeof EMPTY_FORM) => (event: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) =>
+      setForm({ ...form, [field]: event.target.value });
 
   async function submit(event: React.FormEvent) {
     event.preventDefault();
     setSubmitting(true);
     setError(null);
     try {
-      setCreated(
-        await apiRequest<Created>('/api/requests', {
-          method: 'POST',
-          body: JSON.stringify({ title, goal, acceptance }),
-        })
-      );
-      setTitle('');
-      setGoal('');
-      setAcceptance('');
+      setCreated(await apiRequest<Created>('/api/requests', { method: 'POST', body: JSON.stringify(form) }));
+      setForm(EMPTY_FORM);
     } catch (err) {
       setError((err as Error).message);
     } finally {
@@ -48,10 +45,11 @@ export function NewRequestPage() {
   return (
     <div className="mx-auto max-w-2xl space-y-6">
       <div>
-        <h1 className="text-xl font-semibold">New request</h1>
+        <h1 className="text-xl font-semibold">New feature request</h1>
         <p className="text-sm text-muted-foreground">
           Files a GitHub issue with the <code className="rounded bg-muted px-1">factory</code> label. The next build run
-          plans it, implements it in a Databricks Sandbox, has a second model review it, and opens a pull request.
+          plans the feature, implements it in a Databricks Sandbox, has a second model review it, and opens a pull
+          request for your team to review.
         </p>
       </div>
       {created && (
@@ -77,20 +75,20 @@ export function NewRequestPage() {
               <Label htmlFor="title">Title</Label>
               <Input
                 id="title"
-                value={title}
-                onChange={(e) => setTitle(e.target.value)}
-                placeholder="Add --format json to the invoice command"
+                value={form.title}
+                onChange={update('title')}
+                placeholder="Export the usage report as CSV"
                 required
               />
             </div>
             <div className="space-y-1.5">
-              <Label htmlFor="goal">What should change?</Label>
+              <Label htmlFor="feature">What should the feature do?</Label>
               <Textarea
-                id="goal"
+                id="feature"
                 rows={4}
-                value={goal}
-                onChange={(e) => setGoal(e.target.value)}
-                placeholder="Describe the outcome, not the implementation."
+                value={form.feature}
+                onChange={update('feature')}
+                placeholder="Describe the outcome for users and why it matters, not the implementation."
                 required
               />
             </div>
@@ -99,14 +97,24 @@ export function NewRequestPage() {
               <Textarea
                 id="acceptance"
                 rows={4}
-                value={acceptance}
-                onChange={(e) => setAcceptance(e.target.value)}
-                placeholder="Acceptance criteria the factory turns into tests."
+                value={form.acceptance}
+                onChange={update('acceptance')}
+                placeholder="Acceptance criteria, one per line. The factory turns each one into a test."
                 required
               />
             </div>
+            <div className="space-y-1.5">
+              <Label htmlFor="notes">Notes for the implementer (optional)</Label>
+              <Textarea
+                id="notes"
+                rows={3}
+                value={form.notes}
+                onChange={update('notes')}
+                placeholder="Files or modules involved, constraints, and anything out of scope."
+              />
+            </div>
             <Button type="submit" disabled={submitting}>
-              {submitting ? 'Filing…' : 'File request'}
+              {submitting ? 'Filing…' : 'File feature request'}
             </Button>
           </form>
         </CardContent>

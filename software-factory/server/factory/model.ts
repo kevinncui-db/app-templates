@@ -130,6 +130,13 @@ export function appendRule(learnedMarkdown: string, rule: string): string {
   return `${base}- ${oneLine}\n`;
 }
 
-export function issueBody(goal: string, acceptance: string): string {
-  return `### What should change?\n\n${goal.trim()}\n\n### How will we know it works?\n\n${acceptance.trim()}\n\n_Filed from the Factory Console._\n`;
+// Matches target-repo/.github/ISSUE_TEMPLATE/feature-request.yml, so issues read the same from either entry point.
+export function issueBody(feature: string, acceptance: string, notes = ''): string {
+  const sections = [
+    `### What should the feature do?\n\n${feature.trim()}`,
+    `### How will we know it works?\n\n${acceptance.trim()}`,
+    ...(notes.trim() ? [`### Notes for the implementer\n\n${notes.trim()}`] : []),
+    '_Filed from the Factory Console._',
+  ];
+  return `${sections.join('\n\n')}\n`;
 }

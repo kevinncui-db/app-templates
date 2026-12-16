@@ -1,0 +1,23 @@
+name: Feature request
+description: Ask the Software Factory to build a feature. It opens a pull request for a person to review.
+labels: ['factory']
+body:
+  - type: textarea
+    id: feature
+    attributes:
+      label: What should the feature do?
+      description: Describe the outcome for users and why it matters, not the implementation.
+    validations:
+      required: true
+  - type: textarea
+    id: acceptance
+    attributes:
+      label: How will we know it works?
+      description: Acceptance criteria, one per line. The factory turns each one into a test.
+    validations:
+      required: true
+  - type: textarea
+    id: notes
+    attributes:
+      label: Notes for the implementer
+      description: Optional. Files or modules involved, constraints, and anything out of scope.

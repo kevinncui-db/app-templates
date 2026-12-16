@@ -1,7 +1,7 @@
 spec_version: 1
 name: software-factory
 description: >-
-  Turns GitHub issues labeled "factory" into reviewed pull requests. Plans each change,
+  Turns feature requests (GitHub issues labeled "factory") into reviewed pull requests. Plans each change,
   has Claude Code implement it in a Databricks Sandbox, has Codex review the diff, and
   opens a pull request for a person to merge. Learns rules from human review comments.
 # The foreman plans, runs checks, and keeps the books. It writes no product code itself:

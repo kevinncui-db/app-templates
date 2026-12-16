@@ -1,8 +1,8 @@
 # Software Factory
 
-An unattended software factory on Databricks. File a GitHub issue with the `factory` label, and the factory does the rest:
+An unattended software factory on Databricks that turns your team's feature requests into reviewed pull requests, on any GitHub repository. File a feature request as an issue with the `factory` label, and the factory does the rest:
 
-1. It plans the change.
+1. It plans the feature as a contract with acceptance criteria and a test plan.
 2. Claude Code implements it in a Databricks Sandbox.
 3. Codex reviews the diff.
 4. It opens a pull request for a person to merge.
@@ -14,8 +14,8 @@ Built with [Omnigent](https://docs.databricks.com/aws/en/omnigent/) (managed ses
 ## Architecture
 
 ```
-GitHub issue (label: factory)               Factory Console (Databricks App)
-        |                                     board · run detail · new request · rule approvals
+Feature request (issue, label: factory)           Factory Console (Databricks App)
+        |                                     board · run detail · feature requests · rule approvals
         |  Omnigent automation, every 30 min        ^                         |
         v  (fresh Databricks Sandbox per run)       | reads                   | approves rules
   software-factory agent (foreman, Claude SDK)      |                         v
@@ -48,7 +48,8 @@ Guardrails are enforced by Omnigent policies, not just prompts:
 - **`factory-agent/`**: the Omnigent agent bundle. `config.yaml` is the foreman, and its prompt is the FIRE and LEARN protocol. `agents/implementer` and `agents/reviewer` are its workers.
 - **`factory-agent/scripts/factory.py`**: a deterministic helper (Python standard library, `gh`, `databricks`). It claims issues, moves labels, writes run records, opens pull requests, and collects review feedback. Tests are in `test_factory.py`.
 - **`setup/setup_factory.py`**: an idempotent provisioning script. It creates the volume, uploads config and the helper, creates labels, installs the agent, and creates both automations.
-- **`client/`, `server/`, `shared/`**: the Factory Console, an AppKit app. It shows the board and stats, run detail (plan, checks, Codex review, pull request body, timeline), a form for new requests, and rule approvals.
+- **`client/`, `server/`, `shared/`**: the Factory Console, an AppKit app. It shows the board and stats, run detail (plan, checks, Codex review, pull request body, timeline), a feature request form, and rule approvals.
+- **`target-repo/`**: files to copy into the repository the factory works on: a **Feature request** issue form and an `AGENTS.md` starter.
 
 ## Prerequisites
 
@@ -56,28 +57,38 @@ Guardrails are enforced by Omnigent policies, not just prompts:
 - The **Omnigent** and **Databricks Sandbox** previews enabled on the workspace Previews page.
 - The Databricks CLI, `gh`, and the [Omnigent CLI](https://docs.databricks.com/aws/en/omnigent/quickstart) installed locally (`curl -fsSL https://omnigent.ai/install.sh | sh`).
 - A Unity Catalog schema where you can create a volume.
-- A GitHub repository the factory works on, with an `AGENTS.md` that names its checks (for example `python3 -m unittest -q`). To try the factory first, fork [usage-billing](https://github.com/kevinncui-db/usage-billing), a small invoicing service with a ready-made backlog of `factory` issues.
+- A GitHub repository the factory works on. Any language works, as long as its checks run from the command line in a Linux sandbox.
 - A [fine-grained GitHub token](https://github.com/settings/personal-access-tokens/new) scoped to that repository only, with read and write access to **Contents**, **Pull requests**, and **Issues**.
 
 ## Setup
 
-### 1. Store the GitHub token
+### 1. Prepare the target repository
+
+Copy the kit into the repository the factory works on, fill in `AGENTS.md`, and commit both:
+
+```bash
+cp -r target-repo/.github target-repo/AGENTS.md /path/to/your-repo/
+```
+
+`AGENTS.md` is how you teach the factory your conventions, off-limits areas, and checks. The issue form gives every feature request the same shape: what the feature should do, how you'll know it works, and optional notes for the implementer.
+
+### 2. Store the GitHub token
 
 ```bash
 databricks secrets create-scope software-factory --profile <PROFILE>
 databricks secrets put-secret software-factory github-token --profile <PROFILE>   # paste the token at the prompt
 ```
 
-The factory reads the token inside each sandbox with the run owner's identity. Only you, and the Factory Console's service principal after step 4, can read the scope.
+The factory reads the token inside each sandbox with the run owner's identity. Only you, and the Factory Console's service principal after step 5, can read the scope.
 
-### 2. Sign in to Omnigent
+### 3. Sign in to Omnigent
 
 ```bash
 omni login https://<workspace-host>
 gh auth login   # an account that can create labels in the target repository
 ```
 
-### 3. Provision the factory
+### 4. Provision the factory
 
 ```bash
 python3 setup/setup_factory.py \
@@ -85,7 +96,7 @@ python3 setup/setup_factory.py \
   --repo <owner>/<repo> \
   --volume <catalog>.<schema>.software_factory \
   --secret-scope software-factory \
-  --check-command "python3 -m unittest -q && python3 -m compileall -q billing"
+  --check-command "npm test && npm run lint"
 ```
 
 The script prints the automations URL and a command to run a build now. Rerun it any time you change a flag. Use `--paused` to create the automations without starting them, and `--build-schedule` / `--learn-schedule` (RRULEs) to change how often they run.
@@ -98,7 +109,7 @@ The script prints the automations URL and a command to run a build now. Rerun it
 | Agent `software-factory`                                                                      | Omnigent                                   | `omni agent add ./factory-agent` (run by the script)            |
 | Automations **Software Factory: build** and **Software Factory: learn**                       | Omnigent, `<workspace-url>/omnigent/tasks` | `POST /api/2.0/omnigent/v1/scheduled-tasks` (run by the script) |
 
-### 4. Deploy the Factory Console
+### 5. Deploy the Factory Console
 
 Set `workspace.host` and `factory_volume` in `databricks.yml` (and `github_secret_scope` if you didn't use `software-factory`), then:
 
@@ -111,9 +122,9 @@ databricks bundle run console --profile <PROFILE>
 
 The app's service principal gets `WRITE_VOLUME` on the factory volume and `READ` on the secret scope through the app resources in `databricks.yml`.
 
-### 5. File an issue
+### 6. File a feature request
 
-Open an issue with the `factory` label, either from the **Factory request** issue form or the Console's **New request** page. The next build run picks it up. To run one now:
+Open an issue with the **Feature request** form, which adds the `factory` label, or use the Console's **Feature request** page. The next build run picks it up. To run one now:
 
 ```bash
 databricks api post /api/2.0/omnigent/v1/scheduled-tasks/<build-task-id>/run --profile <PROFILE>

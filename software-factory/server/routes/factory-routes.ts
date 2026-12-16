@@ -12,8 +12,9 @@ const RunId = z.string().regex(/^[A-Za-z0-9._-]+$/);
 const ProposalId = z.string().regex(/^rule-[A-Za-z0-9._-]+$/);
 const NewRequest = z.object({
   title: z.string().trim().min(5).max(200),
-  goal: z.string().trim().min(10).max(5000),
+  feature: z.string().trim().min(10).max(5000),
   acceptance: z.string().trim().min(5).max(5000),
+  notes: z.string().trim().max(5000).optional(),
 });
 const Decision = z.object({ decision: z.enum(['approve', 'reject']) });
 
@@ -92,7 +93,7 @@ export function setupFactoryRoutes(appkit: AppKitServer) {
         const issue = await github.createIssue(
           config.repo,
           body.data.title,
-          issueBody(body.data.goal, body.data.acceptance)
+          issueBody(body.data.feature, body.data.acceptance, body.data.notes)
         );
         res.status(201).json({ issue_number: issue.number, issue_url: issue.html_url });
       })

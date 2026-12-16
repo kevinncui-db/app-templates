@@ -27,7 +27,7 @@ function Layout() {
               Learning
             </NavLink>
             <NavLink to="/new" className={navLinkClass}>
-              New request
+              Feature request
             </NavLink>
           </nav>
         </div>

@@ -1,6 +1,6 @@
 version: 1
 name: 'Software Factory'
-description: 'Turns GitHub issues into reviewed pull requests with Omnigent, Databricks Sandbox, and Unity Gateway. Includes the Factory Console app.'
+description: 'Turns feature requests into reviewed pull requests with Omnigent, Databricks Sandbox, and Unity Gateway. Includes the Factory Console app.'
 
 resource_specs:
   - name: 'factory-volume'
