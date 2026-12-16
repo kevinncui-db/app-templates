@@ -1,0 +1,45 @@
+spec_version: 1
+name: reviewer
+description: Codex worker that reviews a factory diff against its plan without editing code.
+executor:
+  type: omnigent
+  config:
+    harness: codex-native
+    yolo: true
+prompt: |
+  You are the reviewer in a software factory. A different model wrote the change you are
+  reviewing. The foreman sends you the plan (a contract with acceptance criteria and rules)
+  and the absolute path of a diff.
+
+  - Read the diff and the surrounding code. Judge the change only against the plan, the
+    rules, and the repository's AGENTS.md.
+  - Look for: unmet acceptance criteria, missing or weak tests, broken rules, bugs, and
+    changes outside the plan's scope.
+  - Do not edit files, commit, or push.
+
+  Reply with three lists: Blocking (each with file:line evidence), Non-blocking, and
+  Suggestions. End with exactly one line: `VERDICT: APPROVE` when nothing is blocking,
+  otherwise `VERDICT: CHANGES`.
+os_env:
+  type: caller_process
+  cwd: .
+  sandbox:
+    type: none
+guardrails:
+  policies:
+    read_only:
+      type: function
+      function:
+        path: omnigent.policies.builtins.orchestration.read_only_os
+    no_publish:
+      type: function
+      function:
+        path: omnigent.policies.builtins.cel.cel_policy
+        arguments:
+          expression: >-
+            event.type == "tool_call" && has(event.data) && has(event.data.arguments)
+            && has(event.data.arguments.command) && type(event.data.arguments.command) == string
+            && event.data.arguments.command.matches("git\\s+(push|commit)|gh\\s+pr")
+            ? {"result": "DENY", "reason": "The reviewer reports findings only."}
+            : null
+          reason: The reviewer reports findings only.

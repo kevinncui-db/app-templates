@@ -1,0 +1,97 @@
+import unittest
+
+import factory
+
+
+def issue(number, created_at, labels=(), state="open", **extra):
+    return {
+        "number": number,
+        "title": f"Issue {number}",
+        "html_url": f"https://github.com/o/r/issues/{number}",
+        "created_at": created_at,
+        "state": state,
+        "labels": [{"name": name} for name in labels],
+        "user": {"login": "alice"},
+        **extra,
+    }
+
+
+class PickNextIssueTest(unittest.TestCase):
+    def test_picks_oldest_unclaimed_factory_issue(self):
+        issues = [
+            issue(3, "2026-12-03T00:00:00Z", ["factory"]),
+            issue(1, "2026-12-01T00:00:00Z", ["factory", "factory:working"]),
+            issue(2, "2026-12-02T00:00:00Z", ["factory", "bug"]),
+            issue(4, "2026-11-30T00:00:00Z", ["bug"]),
+        ]
+        self.assertEqual(factory.pick_next_issue(issues)["number"], 2)
+
+    def test_skips_pull_requests_and_closed_issues(self):
+        issues = [
+            issue(1, "2026-12-01T00:00:00Z", ["factory"], pull_request={}),
+            issue(2, "2026-12-02T00:00:00Z", ["factory"], state="closed"),
+        ]
+        self.assertIsNone(factory.pick_next_issue(issues))
+
+
+class RunLifecycleTest(unittest.TestCase):
+    def test_new_run_and_events(self):
+        run = factory.new_run(issue(7, "2026-12-01T00:00:00Z", ["factory"]), "o/r", "s1", "https://x/omnigent/c/s1", "2026-12-16T10:00:00+00:00")
+        self.assertEqual(run["branch"], "factory/issue-7-issue-7")
+        self.assertEqual(run["status"], "working")
+
+        reviewed = factory.apply_event(run, None, "Review round 1", {"review_rounds": 1}, "2026-12-16T10:05:00+00:00")
+        self.assertEqual(reviewed["status"], "working")
+        self.assertEqual(reviewed["review_rounds"], 1)
+        self.assertEqual(len(reviewed["events"]), 2)
+
+        merged = factory.apply_event(reviewed, "merged", None, {}, "2026-12-16T11:00:00+00:00")
+        self.assertEqual(merged["finished_at"], "2026-12-16T11:00:00+00:00")
+        self.assertEqual(run["status"], "working", "apply_event must not mutate its input")
+
+    def test_parse_field_reads_json_values(self):
+        self.assertEqual(factory.parse_field("checks_passed=true"), ("checks_passed", True))
+        self.assertEqual(factory.parse_field("review_verdict=approve"), ("review_verdict", "approve"))
+        with self.assertRaises(ValueError):
+            factory.parse_field("no-equals")
+
+
+class BranchNameTest(unittest.TestCase):
+    def test_slug_is_safe_and_bounded(self):
+        name = factory.branch_name(12, "Add a --json flag to `cafe quote` (and docs!) " * 3)
+        self.assertTrue(name.startswith("factory/issue-12-add-a-json-flag-to-cafe-quote"))
+        self.assertLessEqual(len(name.split("-", 2)[-1]), factory.MAX_SLUG_LENGTH + 3)
+        self.assertRegex(name, r"^[a-z0-9/-]+$")
+
+
+class FeedbackTest(unittest.TestCase):
+    def test_keeps_only_human_comments(self):
+        pr = {"number": 9, "title": "Add coupons", "merged_at": "2026-12-16T00:00:00Z", "state": "closed"}
+        comments = [
+            {"user": {"login": "factory-bot"}, "body": "Opened by the factory", "created_at": "2026-12-15T01:00:00Z"},
+            {"user": {"login": "github-actions[bot]"}, "body": "CI passed", "created_at": "2026-12-15T02:00:00Z"},
+            {"user": {"login": "bob"}, "body": "Money must stay in cents", "path": "cafe/orders.py", "created_at": "2026-12-15T03:00:00Z"},
+            {"user": {"login": "bob"}, "body": "  ", "created_at": "2026-12-15T04:00:00Z"},
+        ]
+        feedback = factory.human_feedback(comments, "factory-bot", pr)
+        self.assertEqual([item["body"] for item in feedback], ["Money must stay in cents"])
+        self.assertEqual(feedback[0]["pr_outcome"], "merged")
+
+
+class PrBodyTest(unittest.TestCase):
+    def test_body_links_issue_session_and_artifacts(self):
+        run = factory.new_run(issue(5, "2026-12-01T00:00:00Z", ["factory"]), "o/r", "s1", "https://x/omnigent/c/s1", "2026-12-16T10:00:00+00:00")
+        run = factory.apply_event(run, None, None, {"checks_passed": True, "review_verdict": "approve", "review_rounds": 1}, "2026-12-16T10:10:00+00:00")
+        body = factory.render_pr_body(run, "Adds coupon codes.", {"plan": "1. Add a coupon table", "review": "", "checks": "OK"})
+        self.assertIn("Closes #5", body)
+        self.assertIn("[Omnigent session](https://x/omnigent/c/s1)", body)
+        self.assertIn("<summary>Plan</summary>", body)
+        self.assertNotIn("<summary>Review</summary>", body)
+        self.assertIn("never merges", body)
+
+    def test_numbered_rules(self):
+        self.assertEqual(factory.numbered_rules("# Rules\n\n- Keep money in cents.\n- Add a test.\nnot a rule"), ["Keep money in cents.", "Add a test."])
+
+
+if __name__ == "__main__":
+    unittest.main()

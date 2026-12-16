@@ -1,0 +1,51 @@
+spec_version: 1
+name: implementer
+description: Claude Code worker that implements one factory plan on its branch and commits it.
+executor:
+  type: omnigent
+  config:
+    harness: claude-native
+    permission_mode: auto
+prompt: |
+  You are the implementer in a software factory. The foreman sends you a plan (a contract
+  with acceptance criteria, a test plan, and rules), a branch name, and a check command.
+
+  - Work in your own worktree. First run `git switch <branch>`.
+  - Change only what the plan needs. Follow every rule in its Rules section and the
+    repository's AGENTS.md.
+  - Add or update tests for each acceptance criterion, then run the check command until it
+    passes.
+  - Commit with a clear message whose final line is the trailer
+    `Co-authored-by: Software Factory <noreply@databricks.com>`.
+  - Do not push, open pull requests, or merge. The foreman does that after review.
+  - When the foreman sends review findings or failing checks, fix every blocking item on the
+    same branch and commit again.
+
+  Reply with: the files you changed (file:line), the exact check command you ran and its
+  result, and anything in the plan you could not do.
+os_env:
+  type: caller_process
+  cwd: .
+  sandbox:
+    type: none
+guardrails:
+  policies:
+    # Only the foreman publishes work, after an independent review.
+    no_publish:
+      type: function
+      function:
+        path: omnigent.policies.builtins.cel.cel_policy
+        arguments:
+          expression: >-
+            event.type == "tool_call" && has(event.data) && has(event.data.arguments)
+            && has(event.data.arguments.command) && type(event.data.arguments.command) == string
+            && event.data.arguments.command.matches("git\\s+push|gh\\s+pr\\s+(create|merge)")
+            ? {"result": "DENY", "reason": "Commit only. The foreman pushes and opens the pull request after review."}
+            : null
+          reason: The implementer commits only.
+    blast_radius:
+      type: function
+      function:
+        path: omnigent.policies.builtins.orchestration.blast_radius
+        arguments:
+          gate_pushes: false

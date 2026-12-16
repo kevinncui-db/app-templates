@@ -1,0 +1,53 @@
+@import '@databricks/appkit-ui/styles.css';
+
+/* Databricks palette: cream and white surfaces in light mode, navy in dark mode, lava orange for accents. */
+:root {
+  --background: #f9f7f4;
+  --foreground: #0b2026;
+  --card: #ffffff;
+  --card-foreground: #0b2026;
+  --popover: #ffffff;
+  --popover-foreground: #0b2026;
+  --primary: #ff3621;
+  --primary-foreground: #ffffff;
+  --secondary: #eeede9;
+  --secondary-foreground: #0b2026;
+  --muted: #eeede9;
+  --muted-foreground: #5a6f77;
+  --accent: #eeede9;
+  --accent-foreground: #0b2026;
+  --border: #e2e0da;
+  --input: #e2e0da;
+  --ring: #ff3621;
+  --success: #00a972;
+  --warning: #f2a900;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --background: #0b2026;
+    --foreground: #f4f6f7;
+    --card: #1b3139;
+    --card-foreground: #f4f6f7;
+    --popover: #1b3139;
+    --popover-foreground: #f4f6f7;
+    --primary: #ff5542;
+    --primary-foreground: #ffffff;
+    --secondary: #24424c;
+    --secondary-foreground: #f4f6f7;
+    --muted: #24424c;
+    --muted-foreground: #a7b7bd;
+    --accent: #24424c;
+    --accent-foreground: #f4f6f7;
+    --border: #2b4a54;
+    --input: #2b4a54;
+    --ring: #ff5542;
+    --success: #2fd197;
+    --warning: #ffc13d;
+  }
+}
+
+body {
+  background: var(--background);
+  color: var(--foreground);
+}
