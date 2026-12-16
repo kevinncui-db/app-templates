@@ -125,7 +125,7 @@ describe('summarize', () => {
 describe('learning', () => {
   const proposal: RuleProposal = {
     id: 'rule-1',
-    rule: 'Keep money in integer cents.',
+    rule: 'Use Decimal for money, never float.',
     rationale: 'Two reviews flagged floats.',
     evidence: [],
     status: 'pending',
@@ -141,9 +141,9 @@ describe('learning', () => {
   });
 
   test('appends rules without duplicates', () => {
-    const once = appendRule('# Learned rules\n', 'Keep money in  integer cents.');
-    expect(parseRules(once)).toEqual(['Keep money in integer cents.']);
-    expect(appendRule(once, 'Keep money in integer cents.')).toBe(once);
+    const once = appendRule('# Learned rules\n', 'Use Decimal for  money, never float.');
+    expect(parseRules(once)).toEqual(['Use Decimal for money, never float.']);
+    expect(appendRule(once, 'Use Decimal for money, never float.')).toBe(once);
   });
 
   test('formats a request like the GitHub issue form', () => {

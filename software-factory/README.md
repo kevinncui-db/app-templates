@@ -56,7 +56,7 @@ Guardrails are enforced by Omnigent policies, not just prompts:
 - The **Omnigent** and **Databricks Sandbox** previews enabled on the workspace Previews page.
 - The Databricks CLI, `gh`, and the [Omnigent CLI](https://docs.databricks.com/aws/en/omnigent/quickstart) installed locally (`curl -fsSL https://omnigent.ai/install.sh | sh`).
 - A Unity Catalog schema where you can create a volume.
-- A GitHub repository the factory works on, with an `AGENTS.md` that names its checks (for example `python3 -m unittest -q`). To try the factory first, fork [software-factory-demo](https://github.com/kevinncui-db/software-factory-demo).
+- A GitHub repository the factory works on, with an `AGENTS.md` that names its checks (for example `python3 -m unittest -q`). To try the factory first, fork [usage-billing](https://github.com/kevinncui-db/usage-billing), a small invoicing service with a ready-made backlog of `factory` issues.
 - A [fine-grained GitHub token](https://github.com/settings/personal-access-tokens/new) scoped to that repository only, with read and write access to **Contents**, **Pull requests**, and **Issues**.
 
 ## Setup
@@ -85,7 +85,7 @@ python3 setup/setup_factory.py \
   --repo <owner>/<repo> \
   --volume <catalog>.<schema>.software_factory \
   --secret-scope software-factory \
-  --check-command "python3 -m unittest -q"
+  --check-command "python3 -m unittest -q && python3 -m compileall -q billing"
 ```
 
 The script prints the automations URL and a command to run a build now. Rerun it any time you change a flag. Use `--paused` to create the automations without starting them, and `--build-schedule` / `--learn-schedule` (RRULEs) to change how often they run.

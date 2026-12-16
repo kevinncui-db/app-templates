@@ -79,7 +79,7 @@ export function NewRequestPage() {
                 id="title"
                 value={title}
                 onChange={(e) => setTitle(e.target.value)}
-                placeholder="Add a --json flag to cafe quote"
+                placeholder="Add --format json to the invoice command"
                 required
               />
             </div>
