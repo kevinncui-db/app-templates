@@ -4,12 +4,13 @@
 The foreman agent decides *what* to build and *whether it is good*. This script does every
 bookkeeping step the same way each time: claiming issues, moving GitHub labels, writing run
 records to the factory's Unity Catalog volume, opening pull requests, and collecting review
-feedback. It uses only the Python standard library plus the `gh` and `databricks` CLIs, which
-are preinstalled on Databricks Sandbox hosts.
+feedback. It uses only the Python standard library plus the `gh`, `git`, and `databricks` CLIs,
+which are preinstalled on Databricks Sandbox hosts. In a sandbox, `git` and `gh` authenticate with
+the run owner's linked Git credential (Settings > Linked accounts), so no token passes through here.
 
 Layout under FACTORY_HOME (a Unity Catalog volume path, mounted in the sandbox):
 
-    config.json                    repo, base branch, check command, secret location
+    config.json                    repo, base branch, check command, review rounds
     runs/<run_id>.json             one record per issue the factory works on
     runs/<run_id>/<artifact>.md    plan, checks, review, pull request body
     learning/learned.md            rules a person approved; every implementer reads them
@@ -22,7 +23,6 @@ Every command prints one JSON object on stdout so the agent can parse the result
 from __future__ import annotations
 
 import argparse
-import base64
 import datetime as dt
 import json
 import os
@@ -252,12 +252,13 @@ def load_config(store: Store) -> dict[str, Any]:
     config = store.read_json("config.json")
     if not config:
         raise FactoryError(f"missing {store.path('config.json')}; run setup/setup_factory.py first")
-    return {"base_branch": "main", "max_review_rounds": 2, "secret_key": "github-token", **config}
+    return {"base_branch": "main", "max_review_rounds": 2, **config}
 
 
-def github_token(config: dict[str, Any]) -> str:
-    secret = json.loads(run_cli(["databricks", "secrets", "get-secret", config["secret_scope"], config["secret_key"], "-o", "json"]))
-    return base64.b64decode(secret["value"]).decode().strip()
+LINK_CREDENTIAL_HINT = (
+    "gh could not authenticate. Link a fine-grained GitHub token with Contents, Issues, and Pull requests "
+    "read/write access in your Databricks workspace under Settings > Linked accounts, then rerun."
+)
 
 
 def ensure_labels(repo: str) -> list[str]:
@@ -307,13 +308,13 @@ def session_cost(session_id: str) -> float | None:
 
 def cmd_preflight(store: Store, args: argparse.Namespace) -> dict[str, Any]:
     config = load_config(store)
-    if not os.environ.get("GH_TOKEN"):
-        run_cli(["gh", "auth", "login", "--with-token"], github_token(config) + "\n")
-        run_cli(["gh", "auth", "setup-git"])
-    login = gh_api("user")["login"]
+    try:
+        login = gh_api("user")["login"]
+    except FactoryError as error:
+        raise FactoryError(f"{LINK_CREDENTIAL_HINT} ({error})") from None
     created = ensure_labels(config["repo"])
     rules = numbered_rules(store.read_text("learning", "learned.md"))
-    return {"ok": True, "repo": config["repo"], "github_login": login, "labels_created": created, "learned_rules": len(rules), "config": {k: v for k, v in config.items() if "secret" not in k}}
+    return {"ok": True, "repo": config["repo"], "github_login": login, "labels_created": created, "learned_rules": len(rules), "config": config}
 
 
 def cmd_claim(store: Store, args: argparse.Namespace) -> dict[str, Any]:
@@ -451,7 +452,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--home", default=os.environ.get("FACTORY_HOME"), help="factory volume path (default: $FACTORY_HOME)")
     sub = parser.add_subparsers(dest="command", required=True)
 
-    sub.add_parser("preflight", help="authenticate gh from the Databricks secret and create labels")
+    sub.add_parser("preflight", help="check GitHub access through the linked Git credential and create labels")
 
     claim = sub.add_parser("claim", help="claim the oldest unclaimed 'factory' issue")
     claim.add_argument("--session-id")

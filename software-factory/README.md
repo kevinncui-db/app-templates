@@ -72,14 +72,11 @@ cp -r target-repo/.github target-repo/AGENTS.md /path/to/your-repo/
 
 `AGENTS.md` is how you teach the factory your conventions, off-limits areas, and checks. The issue form gives every feature request the same shape: what the feature should do, how you'll know it works, and optional notes for the implementer.
 
-### 2. Store the GitHub token
+### 2. Link GitHub to your workspace
 
-```bash
-databricks secrets create-scope software-factory --profile <PROFILE>
-databricks secrets put-secret software-factory github-token --profile <PROFILE>   # paste the token at the prompt
-```
+In your Databricks workspace, open **Settings > Linked accounts > Git integration**, choose **GitHub**, and add the fine-grained token with your GitHub username. This is the same credential Git folders use.
 
-The factory reads the token inside each sandbox with the run owner's identity. Only you, and the Factory Console's service principal after step 5, can read the scope.
+Every Databricks Sandbox has `git` and `gh` wrappers that fetch your workspace Git configuration and authenticate with this linked credential, so the factory's sandboxes push branches and open pull requests as you, and the token never passes through the factory's code. Use a token rather than the Databricks GitHub App: a linked GitHub App account can push but can't open pull requests.
 
 ### 3. Sign in to Omnigent
 
@@ -95,7 +92,6 @@ python3 setup/setup_factory.py \
   --profile <PROFILE> \
   --repo <owner>/<repo> \
   --volume <catalog>.<schema>.software_factory \
-  --secret-scope software-factory \
   --check-command "npm test && npm run lint"
 ```
 
@@ -111,7 +107,14 @@ The script prints the automations URL and a command to run a build now. Rerun it
 
 ### 5. Deploy the Factory Console
 
-Set `workspace.host` and `factory_volume` in `databricks.yml` (and `github_secret_scope` if you didn't use `software-factory`), then:
+The Console reads GitHub with its own copy of the token, because a Databricks App can't use your linked Git credential. Store it in a secret scope (the scope name is yours to pick):
+
+```bash
+databricks secrets create-scope software-factory --profile <PROFILE>
+databricks secrets put-secret software-factory github-token --profile <PROFILE>   # paste the token at the prompt
+```
+
+Set `workspace.host`, `factory_volume`, and `github_secret_scope` in `databricks.yml`, then:
 
 ```bash
 npm install
@@ -146,6 +149,7 @@ python3 -m unittest discover -s factory-agent/scripts   # helper unit tests
 ## Make it yours
 
 - **Target repository**: `--repo`. The factory follows the repository's `AGENTS.md`, so put your conventions and checks there.
+- **Team-owned GitHub access**: the factory acts as the automation owner through their linked credential. For a credential owned by a team rather than a person, put the token in a Unity Catalog HTTP connection and call GitHub through the [connection proxy](https://docs.databricks.com/aws/en/query-federation/http), or govern the agent's GitHub tools with the GitHub MCP service in Unity Gateway.
 - **Models**: model calls go through Unity Gateway with each harness's default. To pin a foreman model, set `executor.config.model` in `factory-agent/config.yaml`, or use `model_override` on the automation.
 - **Harnesses**: swap `harness: claude-native` or `harness: codex-native` in `factory-agent/agents/*/config.yaml` for any Omnigent harness. Keep the implementer and reviewer on different vendors.
 - **Budgets and cadence**: `--max-cost-usd`, `--build-schedule`, `--learn-schedule`, and `--max-review-rounds`.

@@ -6,13 +6,13 @@ Idempotent: rerun it after changing any flag. It uses the `databricks`, `gh`, an
     python3 setup/setup_factory.py \\
       --profile my-workspace \\
       --repo my-org/my-repo \\
-      --volume main.software_factory.state \\
-      --secret-scope software-factory
+      --volume main.software_factory.state
 
 What it does:
   1. Creates the Unity Catalog volume that holds factory state, if it is missing.
   2. Writes config.json and uploads the helper (bin/factory.py) and an empty learned.md.
-  3. Checks that the GitHub token secret exists.
+  3. Checks that you linked a GitHub credential under Settings > Linked accounts. The factory's
+     sandboxes use it for git and gh, running as you.
   4. Creates the factory labels in the target repository.
   5. Installs the `software-factory` agent on your workspace's Omnigent server.
   6. Creates or updates two Omnigent automations, each running in a fresh Databricks Sandbox:
@@ -94,16 +94,16 @@ def upload_state(profile: str, home: str, config: dict) -> None:
     print(f"uploaded config.json and bin/factory.py to {home}")
 
 
-def check_secret(profile: str, scope: str, key: str) -> None:
-    listing = databricks(profile, "secrets", "list-secrets", scope, "-o", "json", check=False)
-    keys = {item["key"] for item in json.loads(listing.stdout or "[]")} if listing.returncode == 0 else set()
-    if key not in keys:
+def check_git_credential(profile: str) -> None:
+    listing = databricks(profile, "git-credentials", "list", "-o", "json", check=False)
+    credentials = json.loads(listing.stdout or "[]") if listing.returncode == 0 else []
+    if not any(c.get("git_provider", "").lower() == "github" for c in credentials):
         sys.exit(
-            f"error: secret {scope}/{key} is missing. Create a fine-grained GitHub token for the repo "
-            f"(Contents, Pull requests, Issues: read and write), then run:\n"
-            f"  databricks secrets create-scope {scope} --profile {profile}\n"
-            f"  databricks secrets put-secret {scope} {key} --profile {profile}"
+            "error: no GitHub credential is linked in this workspace. Create a fine-grained GitHub token for the\n"
+            "repository (Contents, Issues, Pull requests: read and write) and add it under Settings > Linked accounts\n"
+            "> Git integration. A linked Databricks GitHub App account can't open pull requests, so use a token."
         )
+    print("GitHub credential linked")
 
 
 def ensure_labels(home: str, repo: str) -> None:
@@ -144,8 +144,6 @@ def main() -> None:
     parser.add_argument("--profile", required=True, help="Databricks CLI profile")
     parser.add_argument("--repo", required=True, help="target GitHub repository, owner/name")
     parser.add_argument("--volume", required=True, help="Unity Catalog volume for factory state, catalog.schema.volume")
-    parser.add_argument("--secret-scope", required=True, help="Databricks secret scope holding the GitHub token")
-    parser.add_argument("--secret-key", default="github-token")
     parser.add_argument("--base-branch", default="main")
     parser.add_argument("--check-command", help="command that must pass before a pull request opens (default: what AGENTS.md says)")
     parser.add_argument("--build-schedule", default="FREQ=MINUTELY;INTERVAL=30", help="RRULE for the build automation")
@@ -162,16 +160,15 @@ def main() -> None:
         "repo": args.repo,
         "base_branch": args.base_branch,
         "check_command": args.check_command,
-        "secret_scope": args.secret_scope,
-        "secret_key": args.secret_key,
         "max_review_rounds": args.max_review_rounds,
     }
-    check_secret(args.profile, args.secret_scope, args.secret_key)
+    check_git_credential(args.profile)
     upload_state(args.profile, home, config)
     ensure_labels(home, args.repo)
     agent_id = install_agent(host, args.repo)
 
-    existing = {task["name"]: task for task in omnigent_api(args.profile, "get", "/scheduled-tasks").get("data", [])}
+    listing = omnigent_api(args.profile, "get", "/scheduled-tasks")
+    existing = {task["name"]: task for task in listing.get("scheduled_tasks", listing.get("data", []))}
     common = {
         "agent_id": agent_id,
         "execution_target": "managed_sandbox",
