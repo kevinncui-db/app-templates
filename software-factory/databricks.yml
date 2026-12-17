@@ -17,6 +17,7 @@ variables:
 sync:
   exclude:
     - factory-agent
+    - intake-agent
     - setup
 
 resources:

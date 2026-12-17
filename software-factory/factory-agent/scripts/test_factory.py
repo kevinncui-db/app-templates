@@ -94,5 +94,36 @@ class PrBodyTest(unittest.TestCase):
         self.assertEqual(factory.numbered_rules("# Rules\n\n- Keep money in cents.\n- Add a test.\nnot a rule"), ["Keep money in cents.", "Add a test."])
 
 
+class IntakeTest(unittest.TestCase):
+    REQUEST = {
+        "source": "slack",
+        "source_id": "C1:1797526709.000100",
+        "source_url": "https://example.slack.com/archives/C1/p1797526709000100",
+        "requester": "Dana",
+        "title": "Export invoices as CSV",
+        "feature": "Add a --format csv option.",
+        "acceptance": "",
+    }
+
+    def test_issue_body_matches_the_form_and_links_the_source(self):
+        body = factory.intake_issue_body(self.REQUEST)
+        self.assertIn("### What should the feature do?\n\nAdd a --format csv option.", body)
+        self.assertIn("Not given yet", body, "a request without acceptance criteria says so instead of inventing them")
+        self.assertIn("_Filed from Slack for Dana: https://example.slack.com/", body)
+        self.assertNotIn("### Notes", body)
+
+    def test_record_and_notify_once_per_pull_request(self):
+        state = factory.record_intake({}, self.REQUEST, {"number": 12, "html_url": "https://github.com/o/r/issues/12"}, False, "2026-12-17T10:00:00+00:00")
+        self.assertEqual(state["seen"], [self.REQUEST["source_id"]])
+        self.assertEqual(factory.pending_intake_updates(state, []), [])
+
+        runs = [{"issue_number": 12, "pr_url": "https://github.com/o/r/pull/13", "status": "pr_open"}]
+        updates = factory.pending_intake_updates(state, runs)
+        self.assertEqual([(u["pr_url"], u["draft"]) for u in updates], [("https://github.com/o/r/pull/13", False)])
+
+        state["requests"][self.REQUEST["source_id"]]["notified_pr_url"] = "https://github.com/o/r/pull/13"
+        self.assertEqual(factory.pending_intake_updates(state, runs), [])
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -14,6 +14,8 @@ Built with [Omnigent](https://docs.databricks.com/aws/en/omnigent/) (managed ses
 ## Architecture
 
 ```
+(optional) Slack channel or Jira query --> intake automation files the issue and replies with links
+        |
 Feature request (issue, label: factory)           Factory Console (Databricks App)
         |                                     board · run detail · feature requests · rule approvals
         |  Omnigent automation, every 30 min        ^                         |
@@ -49,6 +51,7 @@ Guardrails are enforced by Omnigent policies, not just prompts. Write scope come
 - **`setup/setup_factory.py`**: an idempotent provisioning script. It creates the volume, uploads config and the helper, creates labels, installs the agent, and creates both automations.
 - **`client/`, `server/`, `shared/`**: the Factory Console, an AppKit app. It shows the board and stats, run detail (plan, checks, Codex review, pull request body, timeline), a feature request form, and rule approvals.
 - **`target-repo/`**: files to copy into the repository the factory works on: a **Feature request** issue form and an `AGENTS.md` starter.
+- **`intake-agent/`** and **`setup/setup_intake.py`** (optional, not installed by default): an intake agent and its setup script that take feature requests from a Slack channel or a Jira query. See [Optional: take requests from Slack or Jira](#optional-take-requests-from-slack-or-jira).
 
 ## Prerequisites
 
@@ -134,6 +137,32 @@ databricks api post /api/2.0/omnigent/v1/scheduled-tasks/<build-task-id>/run --p
 
 Watch the run live from the Omnigent session linked in the issue comment. You can open the implementer's and reviewer's terminals there, or take over.
 
+## Optional: take requests from Slack or Jira
+
+This step is optional, and `setup_factory.py` doesn't set it up. Without it, people file requests with the GitHub issue form or the Console. With it, an extra Omnigent automation reads a Slack channel or a Jira query, files each new request as a GitHub issue in the Feature request layout, and replies with the issue link. When the factory opens the pull request, it replies again with that link. GitHub issues stay the factory's only queue, so the board, labels, and learning work the same way.
+
+The automation runs in a Databricks Sandbox with a Unity Gateway MCP attached: `system.ai.slack` for Slack or `system.ai.atlassian` for Jira. Unity Gateway handles the OAuth sign-in and logs each call, so no Slack or Jira token is stored anywhere.
+
+1. Connect the service once: in your workspace, open **Unity Gateway > MCPs**, select `system.ai.slack` or `system.ai.atlassian`, and sign in. Your Slack or Atlassian admin may need to approve the Databricks app first. The automation reads and replies as you.
+2. Create the intake automation. Pass a Slack channel ID, a JQL query, or both:
+
+   ```bash
+   python3 setup/setup_intake.py --profile <PROFILE> --volume <catalog>.<schema>.software_factory \
+     --slack-channel C0123456789
+   python3 setup/setup_intake.py --profile <PROFILE> --volume <catalog>.<schema>.software_factory \
+     --jira-jql 'project = APP AND labels = factory-request AND statusCategory != Done'
+   ```
+
+   It installs the `software-factory-intake` agent and creates **Software Factory: Slack intake** or **Software Factory: Jira intake**. Both run every 15 minutes (change it with `--schedule`). To turn intake off, rerun with `--remove`.
+
+How it treats requests:
+
+- In Slack, every new top-level message in the channel is a candidate. In Jira, every ticket the query matches is. Questions and chatter are skipped.
+- A request that says what to build and how you'll know it works is filed with the `factory` label, so the next build run picks it up. A request without acceptance criteria is filed without the label, and the reply asks the requester to add them on the issue and apply the label. Intake never invents acceptance criteria.
+- Each message or ticket is filed at most once. Intake keeps its watermark and the issues it filed in `intake/<source>.json` on the factory volume.
+
+Anyone who can post in the channel or create a matching ticket can queue work for the factory, so use a channel or Jira project limited to people you'd let file issues. Intake's own policies keep it to filing issues: it can't commit, push, or call `gh` directly, and it has a $2 cost cap per run.
+
 ## Run locally
 
 ```bash
@@ -148,6 +177,7 @@ python3 -m unittest discover -s factory-agent/scripts   # helper unit tests
 ## Make it yours
 
 - **Target repository**: `--repo`. The factory follows the repository's `AGENTS.md`, so put your conventions and checks there.
+- **Request intake (optional)**: take requests from Slack or Jira with `setup/setup_intake.py`. The same pattern works for other Unity Gateway MCPs, such as `system.ai.asana`: add the source to `INTAKE_SOURCES` in `factory.py` and `SOURCES` in `setup_intake.py`, and describe how to read it in `intake-agent/config.yaml`.
 - **Team-owned GitHub access**: the factory acts as the automation owner through their linked credential. For a credential owned by a team rather than a person, put the token in a Unity Catalog HTTP connection and call GitHub through the [connection proxy](https://docs.databricks.com/aws/en/query-federation/http), or govern the agent's GitHub tools with the GitHub MCP service in Unity Gateway.
 - **Models**: model calls go through Unity Gateway with each harness's default. To pin a foreman model, set `executor.config.model` in `factory-agent/config.yaml`, or use `model_override` on the automation.
 - **Harnesses**: swap `harness: claude-native` or `harness: codex-native` in `factory-agent/agents/*/config.yaml` for any Omnigent harness. Keep the implementer and reviewer on different vendors.

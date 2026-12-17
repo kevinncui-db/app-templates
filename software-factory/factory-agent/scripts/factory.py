@@ -16,6 +16,7 @@ Layout under FACTORY_HOME (a Unity Catalog volume path, mounted in the sandbox):
     learning/learned.md            rules a person approved; every implementer reads them
     learning/proposals/<id>.json   rules the factory proposes from review comments
     learning/state.json            watermark for review-comment collection
+    intake/<source>.json           optional Slack or Jira intake: watermark and filed requests
 
 Every command prints one JSON object on stdout so the agent can parse the result.
 """
@@ -52,6 +53,9 @@ TERMINAL_STATUSES = {"merged", "closed", "failed"}
 # so the tag, not the author, tells the factory's comments apart from the owner's own reviews.
 FACTORY_MARKER = "<!-- software-factory -->"
 MAX_SLUG_LENGTH = 40
+# Optional intake automations (setup/setup_intake.py) file requests from these sources as issues.
+INTAKE_SOURCES = {"slack": "Slack", "jira": "Jira"}
+MAX_SEEN_IDS = 500
 
 
 # ---------------------------------------------------------------------------
@@ -187,6 +191,48 @@ def render_pr_body(run: dict[str, Any], summary: str, artifacts: dict[str, str])
 
 def numbered_rules(learned_markdown: str) -> list[str]:
     return [line[2:].strip() for line in learned_markdown.splitlines() if line.startswith("- ")]
+
+
+def intake_issue_body(request: dict[str, Any]) -> str:
+    """A GitHub issue in the Feature request form's layout, for a request found in Slack or Jira."""
+    acceptance = (request.get("acceptance") or "").strip()
+    sections = [
+        f"### What should the feature do?\n\n{request['feature'].strip()}",
+        f"### How will we know it works?\n\n{acceptance or '_Not given yet. Add it, then label this issue `factory`._'}",
+    ]
+    if (request.get("notes") or "").strip():
+        sections.append(f"### Notes for the implementer\n\n{request['notes'].strip()}")
+    requester = f" for {request['requester']}" if request.get("requester") else ""
+    sections.append(f"_Filed from {INTAKE_SOURCES[request['source']]}{requester}: {request['source_url']}_")
+    return "\n\n".join(sections) + f"\n\n{FACTORY_MARKER}\n"
+
+
+def record_intake(state: dict[str, Any], request: dict[str, Any], issue: dict[str, Any], labeled: bool, now: str) -> dict[str, Any]:
+    """The intake state after filing *request* as *issue*. Does not mutate *state*."""
+    entry = {
+        "source_id": request["source_id"],
+        "source_url": request["source_url"],
+        "thread": request.get("thread"),
+        "requester": request.get("requester"),
+        "issue_number": issue["number"],
+        "issue_url": issue["html_url"],
+        "labeled": labeled,
+        "filed_at": now,
+        "notified_pr_url": None,
+    }
+    seen = [*state.get("seen", []), request["source_id"]][-MAX_SEEN_IDS:]
+    return {**state, "seen": seen, "requests": {**state.get("requests", {}), request["source_id"]: entry}}
+
+
+def pending_intake_updates(state: dict[str, Any], runs: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Filed requests whose issue now has a pull request the requester hasn't been told about."""
+    prs = {run["issue_number"]: run for run in runs if run.get("pr_url")}
+    updates = []
+    for entry in state.get("requests", {}).values():
+        run = prs.get(entry["issue_number"])
+        if run and entry.get("notified_pr_url") != run["pr_url"]:
+            updates.append({**entry, "pr_url": run["pr_url"], "draft": run["status"] == "needs_human"})
+    return updates
 
 
 # ---------------------------------------------------------------------------
@@ -461,6 +507,65 @@ def cmd_status(store: Store, args: argparse.Namespace) -> dict[str, Any]:
     return {"runs": len(runs), "by_status": by_status, "pending_proposals": sum(p["status"] == "pending" for p in proposals(store))}
 
 
+def intake_source(args: argparse.Namespace) -> str:
+    if args.source not in INTAKE_SOURCES:
+        raise FactoryError(f"unknown intake source {args.source!r}; use one of {', '.join(INTAKE_SOURCES)}")
+    return args.source
+
+
+def cmd_intake_state(store: Store, args: argparse.Namespace) -> dict[str, Any]:
+    state = store.read_json("intake", f"{intake_source(args)}.json", default={})
+    return {"checked_through": state.get("checked_through"), "seen": state.get("seen", []), "filed": len(state.get("requests", {}))}
+
+
+def cmd_intake_file(store: Store, args: argparse.Namespace) -> dict[str, Any]:
+    """File one request from Slack or Jira as a GitHub issue, at most once per source message."""
+    config = load_config(store)
+    request = json.loads(Path(args.request_file).read_text())
+    missing = [key for key in ("source", "source_id", "source_url", "title", "feature") if not str(request.get(key) or "").strip()]
+    if missing or request.get("source") not in INTAKE_SOURCES:
+        raise FactoryError(f"request file needs source (slack or jira), source_id, source_url, title, and feature; missing {missing}")
+    state = store.read_json("intake", f"{request['source']}.json", default={})
+    if request["source_id"] in state.get("requests", {}):
+        return {"duplicate": True, **state["requests"][request["source_id"]]}
+    # A request without acceptance criteria waits for a person to add them and apply the label.
+    labeled = bool(request.get("ready")) and bool((request.get("acceptance") or "").strip())
+    issue = gh_api(
+        f"repos/{config['repo']}/issues",
+        "POST",
+        {"title": request["title"].strip(), "body": intake_issue_body(request), "labels": [INTAKE_LABEL] if labeled else []},
+    )
+    store.write_json(record_intake(state, request, issue, labeled, utc_now()), "intake", f"{request['source']}.json")
+    return {"duplicate": False, "issue_number": issue["number"], "issue_url": issue["html_url"], "labeled": labeled}
+
+
+def cmd_intake_updates(store: Store, args: argparse.Namespace) -> dict[str, Any]:
+    state = store.read_json("intake", f"{intake_source(args)}.json", default={})
+    return {"updates": pending_intake_updates(state, store.runs())}
+
+
+def cmd_intake_notified(store: Store, args: argparse.Namespace) -> dict[str, Any]:
+    source = intake_source(args)
+    state = store.read_json("intake", f"{source}.json", default={})
+    entry = state.get("requests", {}).get(args.source_id)
+    if entry is None:
+        raise FactoryError(f"no filed {source} request {args.source_id}")
+    entry["notified_pr_url"] = args.pr_url
+    store.write_json(state, "intake", f"{source}.json")
+    return {"source_id": args.source_id, "notified_pr_url": args.pr_url}
+
+
+def cmd_intake_advance(store: Store, args: argparse.Namespace) -> dict[str, Any]:
+    """Move the watermark past messages that were read, and remember ones that weren't requests."""
+    source = intake_source(args)
+    state = store.read_json("intake", f"{source}.json", default={})
+    if args.checked_through:
+        state["checked_through"] = args.checked_through
+    state["seen"] = [*state.get("seen", []), *(args.seen or [])][-MAX_SEEN_IDS:]
+    store.write_json(state, "intake", f"{source}.json")
+    return {"checked_through": state.get("checked_through"), "seen": len(state["seen"])}
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="factory.py", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--home", default=os.environ.get("FACTORY_HOME"), help="factory volume path (default: $FACTORY_HOME)")
@@ -499,6 +604,22 @@ def build_parser() -> argparse.ArgumentParser:
     propose.add_argument("--evidence", action="append", help="URL of a review comment that motivated the rule")
 
     sub.add_parser("status", help="summarize runs and pending proposals")
+
+    # Optional intake from Slack or Jira; see setup/setup_intake.py.
+    intake_state = sub.add_parser("intake-state", help="watermark and handled message ids for an intake source")
+    intake_state.add_argument("--source", required=True, choices=sorted(INTAKE_SOURCES))
+    intake_file = sub.add_parser("intake-file", help="file a Slack or Jira request as a GitHub issue (once per message)")
+    intake_file.add_argument("--request-file", required=True, help="JSON: source, source_id, source_url, thread, requester, title, feature, acceptance, notes, ready")
+    intake_updates = sub.add_parser("intake-updates", help="filed requests whose pull request the requester hasn't heard about")
+    intake_updates.add_argument("--source", required=True, choices=sorted(INTAKE_SOURCES))
+    intake_notified = sub.add_parser("intake-notified", help="record that the requester was told about a pull request")
+    intake_notified.add_argument("--source", required=True, choices=sorted(INTAKE_SOURCES))
+    intake_notified.add_argument("--source-id", required=True)
+    intake_notified.add_argument("--pr-url", required=True)
+    intake_advance = sub.add_parser("intake-advance", help="move the watermark and remember messages that weren't requests")
+    intake_advance.add_argument("--source", required=True, choices=sorted(INTAKE_SOURCES))
+    intake_advance.add_argument("--checked-through", help="newest message timestamp (Slack) or update time (Jira) fully read")
+    intake_advance.add_argument("--seen", action="append", help="id of a message that was read and isn't a request")
     return parser
 
 
@@ -512,6 +633,11 @@ COMMANDS = {
     "learn-collect": cmd_learn_collect,
     "learn-propose": cmd_learn_propose,
     "status": cmd_status,
+    "intake-state": cmd_intake_state,
+    "intake-file": cmd_intake_file,
+    "intake-updates": cmd_intake_updates,
+    "intake-notified": cmd_intake_notified,
+    "intake-advance": cmd_intake_advance,
 }
 
 
