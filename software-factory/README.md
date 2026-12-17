@@ -32,16 +32,15 @@ Feature request (issue, label: factory)           Factory Console (Databricks Ap
   Omnigent automation, daily: LEARN mode reads human review comments --> proposes rules
 ```
 
-Guardrails are enforced by Omnigent policies, not just prompts:
+Guardrails are enforced by Omnigent policies, not just prompts. Write scope comes from the linked GitHub token, which covers only the target repository. Every policy either allows or denies; none asks for approval, because an unattended run has nobody to answer.
 
-| Policy                                        | Agent                 | Effect                                                                                 |
-| --------------------------------------------- | --------------------- | -------------------------------------------------------------------------------------- |
-| `cost_budget`                                 | foreman               | Caps model spend per session ($10 default), on top of the automation's `max_cost_usd`. |
-| `github_policy`                               | foreman               | Allows writes only to the target repository. Denies force pushes and tag pushes.       |
-| CEL `no_merge_no_direct_push`                 | foreman               | Denies `gh pr merge` and pushes to `main` or `master`. A person always merges.         |
-| CEL `no_publish`                              | implementer, reviewer | The implementer can commit but not push. The reviewer can't commit or push.            |
-| `read_only_os`                                | reviewer              | The reviewer reports findings and can't edit files.                                    |
-| `blast_radius`, `spawn_bounds`, `detect_loop` | foreman               | Block destructive shell commands, cap sub-agent fan-out, and stop retry loops.         |
+| Policy                                        | Agent                 | Effect                                                                                                |
+| --------------------------------------------- | --------------------- | ----------------------------------------------------------------------------------------------------- |
+| `cost_budget`                                 | foreman               | Caps model spend per session ($10 default), on top of the automation's `max_cost_usd`.                |
+| CEL `no_merge_no_direct_push`                 | foreman               | Denies `gh pr merge`, force and tag pushes, and pushes to `main` or `master`. A person always merges. |
+| CEL `no_publish`                              | implementer, reviewer | The implementer can commit but not push. The reviewer can't commit or push.                           |
+| `read_only_os`                                | reviewer              | The reviewer reports findings and can't edit files.                                                   |
+| `blast_radius`, `spawn_bounds`, `detect_loop` | foreman               | Block destructive shell commands, cap sub-agent fan-out, and stop retry loops.                        |
 
 ## Components
 

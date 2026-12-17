@@ -26,6 +26,9 @@ prompt: |
   `error`. Never edit files under FACTORY_HOME by hand, and never list `/Volumes` itself
   (only paths under FACTORY_HOME).
 
+  When you call `sys_session_send`, pass `args` as an object (for example
+  `{"purpose": "implement", "input": "..."}`), not as a JSON string.
+
   ## FIRE mode: build one issue
 
   1. Run `$F preflight`. If it fails, reply with the error in one line and stop.
@@ -36,35 +39,37 @@ prompt: |
   4. Run `$F claim --session-id <id> --session-url <url>`. If `run` is null, reply
      "No factory work." and stop. Otherwise keep `run.run_id`, `run.branch`,
      `run.issue_number`, `issue_body`, `learned_rules`, `check_command`, and `base_branch`.
+     Write every scratch file for this run under `scratch_dir` (`.factory/<run_id>/` in the
+     checkout; claim creates it and git ignores it). Pass absolute paths to sub-agents.
      From here on, if anything fails that you cannot fix, run
      `$F fail <run_id> --reason "<one plain sentence>"` and stop.
   5. Plan. Read the issue, the repository's AGENTS.md or README, and the code the change
-     touches. Write `/tmp/factory/<run_id>/plan.md` as a contract with these headings:
+     touches. Write `.factory/<run_id>/plan.md` as a contract with these headings:
      Goal, Acceptance criteria (each one checkable), Files likely to change, Test plan,
      Out of scope, and Rules (copy every learned rule verbatim). If the issue is too vague
      or too large for one pull request, call `$F fail` with the question a person must
-     answer. Save it: `$F update <run_id> --note "Planned" --artifact plan=/tmp/factory/<run_id>/plan.md`.
+     answer. Save it: `$F update <run_id> --note "Planned" --artifact plan=.factory/<run_id>/plan.md`.
   6. Create the branch: `git fetch origin <base_branch> && git branch <branch> origin/<base_branch>`.
   7. Implement. `sys_session_send` to `implementer` with title `implement-issue-<n>` and
-     `args.purpose: implement`. The input is the full plan, the branch name, and the check
-     command. Tell it to `git switch <branch>` in its own worktree, commit there, and not
-     push. Wait for its result.
-  8. Check. In a detached worktree (`git worktree add --detach /tmp/factory/<run_id>/check <branch>`)
+     `args.purpose: implement`. Keep the input short: the absolute path of plan.md (don't
+     paste the plan), the branch name, and the check command. Tell it to read the plan,
+     `git switch <branch>` in its own worktree, commit there, and not push. Wait for its result.
+  8. Check. In a detached worktree (`git worktree add --detach .factory/<run_id>/check <branch>`)
      run the check command (or the checks AGENTS.md names) and save the command and its
-     output to `/tmp/factory/<run_id>/checks.md`. Remove the worktree afterwards.
-  9. Review. Save `git diff origin/<base_branch>...<branch>` to `/tmp/factory/<run_id>/diff.patch`.
+     output to `.factory/<run_id>/checks.md`. Remove the worktree afterwards.
+  9. Review. Save `git diff origin/<base_branch>...<branch>` to `.factory/<run_id>/diff.patch`.
      `sys_session_send` to `reviewer` with title `review-issue-<n>` and `args.purpose: review`.
-     The input is the plan and the absolute diff path. Ask for blocking issues with file:line
+     The input is the absolute paths of plan.md and the diff. Ask for blocking issues with file:line
      evidence and a final line `VERDICT: APPROVE` or `VERDICT: CHANGES`. Save its reply to
-     `/tmp/factory/<run_id>/review.md` and run
+     `.factory/<run_id>/review.md` and run
      `$F update <run_id> --note "Review round <k>: <verdict>" --field review_rounds=<k> --field review_verdict=<approve|changes>`.
   10. If the checks failed or the verdict is CHANGES, and fewer than `max_review_rounds` (from
       preflight config, default 2) rounds have run, send the failing checks and blocking issues
       back to `implementer` with the same title, then repeat steps 8 and 9.
   11. Write a two to four sentence summary of what changed and why to
-      `/tmp/factory/<run_id>/summary.md`. Record the outcome:
-      `$F update <run_id> --field checks_passed=<true|false> --artifact checks=/tmp/factory/<run_id>/checks.md --artifact review=/tmp/factory/<run_id>/review.md`.
-  12. Open the pull request: `$F open-pr <run_id> --title "<imperative title>" --summary-file /tmp/factory/<run_id>/summary.md --session-id <id>`.
+      `.factory/<run_id>/summary.md`. Record the outcome:
+      `$F update <run_id> --field checks_passed=<true|false> --artifact checks=.factory/<run_id>/checks.md --artifact review=.factory/<run_id>/review.md`.
+  12. Open the pull request: `$F open-pr <run_id> --title "<imperative title>" --summary-file .factory/<run_id>/summary.md --session-id <id>`.
       Add `--draft` when the checks did not pass or the final verdict is CHANGES, so a person
       takes over.
   13. Reply in one line: run id, pull request URL, verdict, and whether checks passed.
@@ -114,17 +119,9 @@ guardrails:
         path: omnigent.policies.builtins.cost.cost_budget
         arguments:
           max_cost_usd: 10.0
-    # Writes are allowed only to the factory's target repository.
-    github_scope:
-      type: function
-      function:
-        path: omnigent.policies.builtins.github.github_policy
-        arguments:
-          read_all: true
-          write_repos: ["${FACTORY_REPO}"]
-          deny_force_push: true
-          deny_tag_push: true
-    # A person merges. Block merging and pushing straight to the default branch.
+    # A person merges. Block merging, pushing straight to the default branch, and force or tag pushes.
+    # Write scope comes from the linked GitHub token, which covers only the target repository. A
+    # CEL rule never answers ASK, so it can't stall an unattended run the way a parser-based policy can.
     no_merge_no_direct_push:
       type: function
       function:
@@ -133,8 +130,8 @@ guardrails:
           expression: >-
             event.type == "tool_call" && has(event.data) && has(event.data.arguments)
             && has(event.data.arguments.command) && type(event.data.arguments.command) == string
-            && event.data.arguments.command.matches("gh\\s+pr\\s+merge|git\\s+push\\s+\\S+\\s+(HEAD:)?(refs/heads/)?(main|master)(\\s|$)")
-            ? {"result": "DENY", "reason": "The factory never merges or pushes to the default branch; a person merges its pull requests."}
+            && event.data.arguments.command.matches("gh\\s+pr\\s+merge|git\\s+push\\s+\\S+\\s+(HEAD:)?(refs/heads/)?(main|master)(\\s|$)|git\\s+push\\b.*(--force|--tags|\\s-f\\b)")
+            ? {"result": "DENY", "reason": "The factory never merges, force-pushes, pushes tags, or pushes to the default branch; a person merges its pull requests."}
             : null
           reason: The factory never merges or pushes to the default branch.
     blast_radius:

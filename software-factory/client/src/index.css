@@ -23,8 +23,9 @@
   --warning: #f2a900;
 }
 
+/* Same selectors as @databricks/appkit-ui, so these tokens win in both dark-mode modes. */
 @media (prefers-color-scheme: dark) {
-  :root {
+  :root:not(.light) {
     --background: #0b2026;
     --foreground: #f4f6f7;
     --card: #1b3139;
@@ -45,6 +46,28 @@
     --success: #2fd197;
     --warning: #ffc13d;
   }
+}
+
+.dark {
+  --background: #0b2026;
+  --foreground: #f4f6f7;
+  --card: #1b3139;
+  --card-foreground: #f4f6f7;
+  --popover: #1b3139;
+  --popover-foreground: #f4f6f7;
+  --primary: #ff5542;
+  --primary-foreground: #ffffff;
+  --secondary: #24424c;
+  --secondary-foreground: #f4f6f7;
+  --muted: #24424c;
+  --muted-foreground: #a7b7bd;
+  --accent: #24424c;
+  --accent-foreground: #f4f6f7;
+  --border: #2b4a54;
+  --input: #2b4a54;
+  --ring: #ff5542;
+  --success: #2fd197;
+  --warning: #ffc13d;
 }
 
 body {

@@ -2,6 +2,9 @@ bundle:
   name: software_factory
 
 variables:
+  app_name:
+    description: Name of the Factory Console app.
+    default: software-factory-console
   factory_volume:
     description: Unity Catalog volume that holds factory state, as catalog.schema.volume. setup/setup_factory.py creates it.
   github_secret_scope:
@@ -15,12 +18,11 @@ sync:
   exclude:
     - factory-agent
     - setup
-    - '**/__pycache__'
 
 resources:
   apps:
     console:
-      name: software-factory-console
+      name: ${var.app_name}
       description: Factory Console for the Software Factory. Board, run detail, new requests, and rule approvals.
       source_code_path: ./
       lifecycle:

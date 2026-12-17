@@ -48,6 +48,9 @@ LABEL_COLORS = {
     "factory:done": ("C5DEF5", "The factory's pull request was merged"),
 }
 TERMINAL_STATUSES = {"merged", "closed", "failed"}
+# Hidden tag on every comment the factory posts. The factory acts as its owner's GitHub account,
+# so the tag, not the author, tells the factory's comments apart from the owner's own reviews.
+FACTORY_MARKER = "<!-- software-factory -->"
 MAX_SLUG_LENGTH = 40
 
 
@@ -136,13 +139,13 @@ def pr_outcome(pr: dict[str, Any]) -> str | None:
     return None
 
 
-def human_feedback(comments: list[dict[str, Any]], factory_login: str, pr: dict[str, Any]) -> list[dict[str, Any]]:
+def human_feedback(comments: list[dict[str, Any]], pr: dict[str, Any]) -> list[dict[str, Any]]:
     """Review comments a person left on a factory pull request, oldest first."""
     feedback = []
     for comment in comments:
         author = (comment.get("user") or {}).get("login", "")
         body = (comment.get("body") or "").strip()
-        if not body or author == factory_login or author.endswith("[bot]"):
+        if not body or FACTORY_MARKER in body or author.endswith("[bot]"):
             continue
         feedback.append(
             {
@@ -179,7 +182,7 @@ def render_pr_body(run: dict[str, Any], summary: str, artifacts: dict[str, str])
         if artifacts.get(key):
             sections.append(f"<details><summary>{title}</summary>\n\n{artifacts[key].strip()}\n\n</details>")
     sections.append("A person reviews and merges this pull request. The factory never merges.")
-    return "\n\n".join(sections) + "\n"
+    return "\n\n".join(sections) + f"\n\n{FACTORY_MARKER}\n"
 
 
 def numbered_rules(learned_markdown: str) -> list[str]:
@@ -279,7 +282,18 @@ def set_state_label(repo: str, issue_number: int, state: str | None) -> None:
 
 
 def comment(repo: str, issue_number: int, body: str) -> None:
-    gh_api(f"repos/{repo}/issues/{issue_number}/comments", "POST", {"body": body})
+    gh_api(f"repos/{repo}/issues/{issue_number}/comments", "POST", {"body": f"{body}\n\n{FACTORY_MARKER}"})
+
+
+def prepare_scratch_dir(run_id: str) -> Path:
+    """Per-run scratch space inside the checkout (where agent file tools may write), hidden from git."""
+    exclude = Path(".git", "info", "exclude")
+    if exclude.parent.exists() and ".factory/" not in exclude.read_text(errors="ignore").split():
+        with exclude.open("a") as handle:
+            handle.write("\n.factory/\n")
+    scratch = Path(".factory", run_id).resolve()
+    scratch.mkdir(parents=True, exist_ok=True)
+    return scratch
 
 
 def find_run(store: Store, run_id: str) -> dict[str, Any]:
@@ -331,7 +345,8 @@ def cmd_claim(store: Store, args: argparse.Namespace) -> dict[str, Any]:
     rules = store.read_text("learning", "learned.md")
     run["learned_rules_applied"] = len(numbered_rules(rules))
     store.save_run(run)
-    return {"run": run, "issue_body": issue.get("body") or "", "learned_rules": rules, "check_command": config.get("check_command"), "base_branch": config["base_branch"]}
+    scratch = prepare_scratch_dir(run["run_id"])
+    return {"run": run, "scratch_dir": str(scratch), "issue_body": issue.get("body") or "", "learned_rules": rules, "check_command": config.get("check_command"), "base_branch": config["base_branch"]}
 
 
 def cmd_update(store: Store, args: argparse.Namespace) -> dict[str, Any]:
@@ -401,7 +416,6 @@ def cmd_learn_collect(store: Store, args: argparse.Namespace) -> dict[str, Any]:
     config = load_config(store)
     state = store.read_json("learning", "state.json", default={})
     since = state.get("collected_until", "1970-01-01T00:00:00+00:00")
-    factory_login = gh_api("user")["login"]
     feedback = []
     for run in store.runs():
         if not run.get("pr_number"):
@@ -412,7 +426,7 @@ def cmd_learn_collect(store: Store, args: argparse.Namespace) -> dict[str, Any]:
             + gh_api(f"repos/{config['repo']}/issues/{pr['number']}/comments?per_page=100", paginate=True)
             + gh_api(f"repos/{config['repo']}/pulls/{pr['number']}/reviews?per_page=100", paginate=True)
         )
-        feedback += [item for item in human_feedback(comments, factory_login, pr) if (item["created_at"] or "") > since]
+        feedback += [item for item in human_feedback(comments, pr) if (item["created_at"] or "") > since]
     store.write_json({**state, "collected_until": utc_now()}, "learning", "state.json")
     pending = [p for p in proposals(store) if p["status"] == "pending"]
     return {"since": since, "feedback": feedback, "current_rules": numbered_rules(store.read_text("learning", "learned.md")), "pending_proposals": pending}

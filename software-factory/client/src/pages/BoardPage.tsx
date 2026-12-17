@@ -125,7 +125,7 @@ export function BoardPage() {
         <div>
           <h1 className="text-xl font-semibold">Factory board</h1>
           <p className="text-sm text-muted-foreground">
-            Issues labeled <code className="rounded bg-muted px-1">factory</code> in{' '}
+            Feature requests labeled <code className="rounded bg-muted px-1">factory</code> in{' '}
             <a
               href={`https://github.com/${data.repo}`}
               target="_blank"

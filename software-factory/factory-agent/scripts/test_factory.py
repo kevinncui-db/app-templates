@@ -68,13 +68,13 @@ class FeedbackTest(unittest.TestCase):
     def test_keeps_only_human_comments(self):
         pr = {"number": 9, "title": "Add coupons", "merged_at": "2026-12-16T00:00:00Z", "state": "closed"}
         comments = [
-            {"user": {"login": "factory-bot"}, "body": "Opened by the factory", "created_at": "2026-12-15T01:00:00Z"},
+            {"user": {"login": "owner"}, "body": f"Picked this up {factory.FACTORY_MARKER}", "created_at": "2026-12-15T01:00:00Z"},
             {"user": {"login": "github-actions[bot]"}, "body": "CI passed", "created_at": "2026-12-15T02:00:00Z"},
-            {"user": {"login": "bob"}, "body": "Money must stay in cents", "path": "cafe/orders.py", "created_at": "2026-12-15T03:00:00Z"},
+            {"user": {"login": "owner"}, "body": "Always include a currency field", "path": "billing/__main__.py", "created_at": "2026-12-15T03:00:00Z"},
             {"user": {"login": "bob"}, "body": "  ", "created_at": "2026-12-15T04:00:00Z"},
         ]
-        feedback = factory.human_feedback(comments, "factory-bot", pr)
-        self.assertEqual([item["body"] for item in feedback], ["Money must stay in cents"])
+        feedback = factory.human_feedback(comments, pr)
+        self.assertEqual([item["body"] for item in feedback], ["Always include a currency field"], "the owner's own review counts; the factory's tagged comment doesn't")
         self.assertEqual(feedback[0]["pr_outcome"], "merged")
 
 
@@ -88,6 +88,7 @@ class PrBodyTest(unittest.TestCase):
         self.assertIn("<summary>Plan</summary>", body)
         self.assertNotIn("<summary>Review</summary>", body)
         self.assertIn("never merges", body)
+        self.assertIn(factory.FACTORY_MARKER, body)
 
     def test_numbered_rules(self):
         self.assertEqual(factory.numbered_rules("# Rules\n\n- Keep money in cents.\n- Add a test.\nnot a rule"), ["Keep money in cents.", "Add a test."])
